@@ -151,6 +151,8 @@ def main(publish):
         check(not existing["prerelease"] and any(a["name"] == PACKAGE and a.get("digest") ==
               "sha256:" + digest for a in existing["assets"]), "Published archive differs")
         check(git("rev-parse", f"refs/tags/{release}^{{commit}}") == candidate, "Published tag differs")
+        if not publish and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch":
+            tests(candidate)
         print("Already published", release)
         output(ready="no")
         return
