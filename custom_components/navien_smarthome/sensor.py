@@ -33,6 +33,7 @@ from .entity import (
     async_track_boilers,
 )
 from .models import NavienDevice
+from .nrm35 import extended_control, room_count
 
 
 async def async_setup_entry(
@@ -432,6 +433,8 @@ def boiler_sensors(coordinator: NavienSmartCoordinator, boiler: BoilerDevice) ->
 
     if boiler.is_multi_room:
         entities = []
+        if coordinator is not None and room_count(boiler) and extended_control(coordinator, boiler):
+            entities.append(Nrm35ControlSensor(coordinator, boiler))
         for room in range(1, boiler.room_count + 1):
             entities.append(BoilerRoomModeSensor(coordinator, boiler, room))
             entities.append(
@@ -588,6 +591,53 @@ def room_name(boiler: BoilerDevice, room: int) -> str:
 
 def room_mode(boiler: BoilerDevice | None, room: int) -> int | None:
     return None if boiler is None else boiler.room_mode(room)
+
+
+def control_summary(coordinator: NavienSmartCoordinator, boiler: BoilerDevice) -> str:
+    """Text shared by the sensor and the existing room tiles."""
+    state = coordinator.nrm35.status(boiler.device_id)
+    phase = state["phase"]
+    if phase == "blocked":
+        return "제어 차단 · 조절기 확인 필요"
+    if not coordinator.mqtt_connected or not boiler.available:
+        return "연결 끊김"
+    waiting = state["waiting"]
+    if state["active_room"] is not None:
+        room = room_name(boiler, state["active_room"])
+        stage = {"preflight": "상태 조회 중", "sending": "전송 중",
+                 "awaiting_status": "응답 확인 중", "status_mismatch": "다시 확인 중"}
+        label = f"{room} · {state['active_action']} · {stage.get(phase, '처리 중')}"
+        return f"{label} · 대기 {waiting}건" if waiting else label
+    if waiting:
+        return f"대기 {waiting}건"
+    last = state["last_command"]
+    if not last:
+        return "요청 대기 중"
+    name = room_name(boiler, last["room"]) + " · " if last["room"] else ""
+    result = {"confirmed": "반영 완료", "unchanged": "기존 설정과 같음",
+              "expired": "대기 만료 · 미전송", "cancelled": "취소됨",
+              "blocked": "앞선 요청 실패 · 미전송"}.get(last["result"], "처리 실패")
+    return f"{name}{last['action']} · {result}"
+
+
+class Nrm35ControlSensor(BoilerEntity, SensorEntity):
+    """One queue and one read-only status per NRM-35D."""
+
+    _attr_name = "난방 제어 상태"
+    _attr_icon = "mdi:progress-clock"
+
+    def __init__(self, coordinator: NavienSmartCoordinator, boiler: BoilerDevice) -> None:
+        super().__init__(coordinator, boiler)
+        self._attr_unique_id = f"{boiler.device_id}_nrm35_control_status"
+
+    @property
+    def native_value(self) -> str | None:
+        b = self.boiler
+        return control_summary(self.coordinator, b) if b else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return self.coordinator.nrm35.status(self._device_id)
 
 
 class BoilerRoomModeSensor(BoilerEntity, SensorEntity):

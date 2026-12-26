@@ -29,8 +29,10 @@ from .const import (
     LEGACY_RUNNING_TO_REQUEST,
     API_URL,
     BOILER_MGPP_ENVELOPE_MODELS,
-    BOILER_ROOM_PARAM_COMMANDS,
-    BOILER_ROOM_PARAM_MODELS,
+    BOILER_CMD_INSIDE,
+    BOILER_CMD_GOOUT,
+    BOILER_CMD_TIME_CYCLE,
+    NRM35_MODEL, NRM35_HOURS, NRM35_MINUTES,
     CODE_NOT_AUTHORIZED,
     CODE_SUCCESS,
     CODE_TOKEN_EXPIRED,
@@ -45,6 +47,32 @@ _FAIL_POPUP = 'id="loginFailPopup" style="display:none;"'
 _MISMATCH = "입력한 정보가 일치하지 않습니다."
 _ATTEMPT_RE = re.compile(r"현재 (\d)회")
 _MESSAGE_MARKER = "var message = "
+
+
+def _nrm35_params(
+    mode: str | None, room: str | None, args: list[Any],
+) -> list[Any]:
+    """Android 2.13.0, SmartTokControlFragment → RequestControlNR35D.
+
+    The selected room is param[0]. Reject an already-prefixed list, all-room
+    requests, or a malformed command before anything reaches the network.
+    """
+    if not isinstance(room, str) or not re.fullmatch(r"[01]{8}", room) or room.count("1") != 1:
+        raise NavienSmartError("NRM-35D는 방 하나를 지정해야 합니다.")
+    # The NR35 envelope transmits mode, not the MGPP command number.
+    if mode == BOILER_CMD_INSIDE[0]:
+        valid = (len(args) == 1 and type(args[0]) in (int, float)
+                 and 10 <= args[0] <= 40 and args[0] % 0.5 == 0)
+    elif mode == BOILER_CMD_GOOUT[0]:
+        valid = not args
+    elif mode == BOILER_CMD_TIME_CYCLE[0]:
+        valid = (len(args) == 2 and all(type(x) is int for x in args)
+                 and args[0] in NRM35_HOURS and args[1] in NRM35_MINUTES)
+    else:
+        valid = False
+    if not valid:
+        raise NavienSmartError("NRM-35D의 모드 또는 설정값이 올바르지 않습니다.")
+    return [room, *args]
 
 
 def extract_airs(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -339,7 +367,7 @@ class NavienSmartApi:
         raise NavienSmartApiError(code, payload.get("msg") or f"{path} 실패 (code={code})")
 
     async def _async_authed_request(
-        self, method: str, path: str, **kwargs: Any
+        self, method: str, path: str, *, retry_auth: bool = True, **kwargs: Any
     ) -> dict[str, Any]:
         """토큰 만료·세션 탈취를 만나면 한 번 재로그인하고 재시도한다.
 
@@ -350,7 +378,7 @@ class NavienSmartApi:
         try:
             return await self._async_request(method, path, token=session.access_token, **kwargs)
         except NavienSmartApiError as err:
-            if err.code not in (CODE_TOKEN_EXPIRED, CODE_NOT_AUTHORIZED):
+            if not retry_auth or err.code not in (CODE_TOKEN_EXPIRED, CODE_NOT_AUTHORIZED):
                 raise
             _LOGGER.debug("세션 무효(code=%s) — 재로그인 후 재시도", err.code)
             home_seq = session.homes[0].get("homeSeq") if session.homes else None
@@ -539,13 +567,6 @@ class NavienSmartApi:
         code = device["modelCode"]
         device_id = device["deviceId"]
         request_name, response_name, command = request
-        if mode is not None and code in BOILER_ROOM_PARAM_MODELS:
-            # NRM-35D — 방 하나를 정확히 고른 명령만 보낸다 (v0.31.0, #40)
-            if mode not in BOILER_ROOM_PARAM_COMMANDS:
-                raise NavienSmartError(f"이 보일러에는 아직 보내지 않는 명령입니다: {mode}")
-            if room is None or not re.fullmatch("0*10*", room) or len(room) != 8:
-                raise NavienSmartError("방을 하나만 골라야 합니다.")
-            param = [room, *(param or [])]
         now = str(int(time.time() * 1000))
         inner: dict[str, Any] = {
             "macAddress": device_id[:12],
@@ -572,6 +593,11 @@ class NavienSmartApi:
                 # 앱은 `InternalControlRequest.roomUseSetting` 에 싣는다.
                 inner["roomUseSetting"] = room
 
+        if code == NRM35_MODEL and (request_name == "control" or mode is not None or room is not None):
+            if request_name != "control" or response_name != "res":
+                raise NavienSmartError("NRM-35D 각방 요청 경로가 올바르지 않습니다.")
+            inner["param"] = _nrm35_params(mode, room, inner["param"])
+
         body = {"serviceCode": device["serviceCode"], "payload": payload}
         _LOGGER.debug("보일러 전송 deviceSeq=%s request=%s", device["deviceSeq"], request_name)
         await self._async_authed_request(
@@ -579,6 +605,8 @@ class NavienSmartApi:
             f"/devices/{device['deviceSeq']}/control",
             params={"homeSeq": home_seq, "userSeq": session.user_seq},
             raw_body=json.dumps(body, ensure_ascii=False),
+            # A failed experimental write must never be automatically replayed.
+            retry_auth=not (code == NRM35_MODEL and mode is not None),
         )
         return body
 

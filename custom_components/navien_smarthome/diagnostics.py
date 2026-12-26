@@ -183,14 +183,23 @@ def _boilers_view(coordinator: Any) -> dict[str, Any]:
         "control_enabled": coordinator.boiler_control_enabled,
         "experimental_enabled": coordinator.boiler_experimental_enabled,
         "stats": dict(coordinator.boiler_stats),
-        "commands": list(coordinator.boiler_commands),
+        "commands": [dict(item) for item in coordinator.boiler_commands],
         "now_at": round(now, 1),
         "devices": [
             {
                 "deviceSeq": boiler.raw.get("deviceSeq"),
                 "modelName": boiler.model_name,
                 "modelCode": boiler.model_code,
-                "controllable": coordinator.boiler_controllable(boiler),
+                "command_queue": (
+                    coordinator.nrm35.status(boiler.device_id)
+                    if hasattr(coordinator, "nrm35") and coordinator.nrm35.enabled(boiler)
+                    else None
+                ),
+                "controllable": (
+                    coordinator.nrm35.enabled(boiler) and boiler.device_id not in coordinator.nrm35.blocked
+                    if hasattr(coordinator, "nrm35") and coordinator.nrm35.enabled(boiler)
+                    else coordinator.boiler_controllable(boiler)
+                ),
                 "last_message_seconds_ago": (
                     None
                     if boiler.last_message_at is None

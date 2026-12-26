@@ -40,6 +40,8 @@ from .const import (
 from .coordinator import NavienSmartCoordinator
 from .entity import AironeEntity, BoilerEntity, NavienSmartEntity, async_track_boilers
 from .models import NavienDevice
+from .nrm35 import CYCLE_OPTIONS, HOUR, extended_control, presets, room_count, valid_cycle
+from .sensor import room_name
 
 
 async def async_setup_entry(
@@ -86,7 +88,10 @@ async def async_setup_entry(
         entry,
         coordinator,
         lambda b: (
-            [BoilerHotWaterLevelSelect(coordinator, b)]
+            [Nrm35CycleSelect(coordinator, b, room, key)
+             for room in range(1, room_count(b) + 1) for key in CYCLE_OPTIONS]
+            if extended_control(coordinator, b) and "반복예약" in presets(b)
+            else [BoilerHotWaterLevelSelect(coordinator, b)]
             if coordinator.boiler_controllable(b)
             and not b.is_mgpp
             and not b.is_room_param  # NRM-35D 온수는 아직 열지 않는다 (v0.31.0)
@@ -101,6 +106,43 @@ async def async_setup_entry(
         ),
         async_add_entities,
     )
+
+
+class Nrm35CycleSelect(BoilerEntity, SelectEntity):
+    """Live reservation controls. Editing never switches the room's mode."""
+
+    def __init__(self, coordinator: NavienSmartCoordinator, boiler: BoilerDevice,
+                 room: int, key: str) -> None:
+        super().__init__(coordinator, boiler)
+        self._room = room
+        self._key = key
+        hours = key == HOUR
+        self._attr_unique_id = f"{boiler.device_id}_room{room}_cycle_{'hours' if hours else 'minutes'}"
+        self._attr_name = f"{room_name(boiler, room)} {'반복 간격' if hours else '가동 시간'}"
+        self._attr_icon = "mdi:timer-sync-outline" if hours else "mdi:timer-outline"
+        self._attr_options = list(CYCLE_OPTIONS[key])
+
+    @property
+    def available(self) -> bool:
+        b = self.boiler
+        return (super().available and b is not None and self.coordinator.mqtt_connected
+                and self.coordinator.nrm35.enabled(b) and "반복예약" in presets(b)
+                and self._room <= room_count(b) and b.room_mode(self._room) == 7
+                and valid_cycle(b.rooms.get(self._room, {})))
+
+    @property
+    def current_option(self) -> str | None:
+        b = self.boiler
+        row = b.rooms.get(self._room, {}) if b else {}
+        if row.get("operationMode") != 7 or not valid_cycle(row):
+            return None
+        return next(label for label, n in CYCLE_OPTIONS[self._key].items() if n == row[self._key])
+
+    async def async_select_option(self, option: str) -> None:
+        b = self.boiler
+        if b is None or self.current_option is None or option not in CYCLE_OPTIONS[self._key]:
+            raise HomeAssistantError("반복예약 모드와 선택값을 확인하세요.")
+        await self.coordinator.nrm35.change(b, self._room, "반복예약", cycle=(self._key, option))
 
 
 class NavienSmartSeasonSelect(NavienSmartEntity, SelectEntity):

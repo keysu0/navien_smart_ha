@@ -164,7 +164,12 @@ BOILER_GRADUATED_MODELS: Final = frozenset({"003", "001"})
 # 명령은 NR-40D 와 같은 코드 갈래다 — NR-6x 와 같은 `mode` 이름을 쓰되, 봉투에 `command` 가
 # 없고 온도를 ℃ 로 싣는다(`BoilerDevice.encode_for`). NR-40D 는 실기기로 확인돼 v0.27.0 에
 # 기본 제어로 옮겼고, NR-35D 는 아직 확인한 사람이 없다.
-# 각방 NRM-35D(011) 방별 온도 · 외출도 실험으로 연다 (v0.31.0, #40) — 앱 코드로 확인, 실기기 확인 전.
+# NRM-35D 기본 제어는 실험 옵션, 반복예약과 전송 확인은 별도 확장 옵션으로 켠다.
+NRM35_MODEL: Final = "011"
+# NRM-35D의 반복예약 간격(시간)과 가동 시간(분).
+NRM35_HOURS: Final = range(1, 25)
+NRM35_MINUTES: Final = range(10, 51, 10)
+CONF_NRM35_CONTROL: Final = "nrm35_room_control"
 # 각방 Hi(120) 방별 제어도 실험으로 연다 (v0.29.0, #34) — 앱 코드로 확인, 실기기 확인 전.
 BOILER_EXPERIMENTAL_MODELS: Final = frozenset({"002", "120", "011"})
 CONF_BOILER_CONTROL_EXPERIMENTAL: Final = "boiler_control_experimental"
@@ -213,9 +218,7 @@ BOILER_CMD_DAY_CYCLE: Final = ("day-cycle-reservation", 33554440)
 # **방 고르기 값을 `param` 첫 칸에 싣는 기종** (v0.31.0, #40). NRM-35D 는 `roomUseSetting` 이
 # 없고 `["01000000", 21.5]` 처럼 싣는다 (`SmartTokControlFragment` 의 `hiDevicePosition`).
 # 빠지거나 `11111111`(전체)이면 다른 방이 바뀔 수 있어 `api.py` 가 보내기 직전에 막는다.
-BOILER_ROOM_PARAM_MODELS: Final = frozenset({"011"})
-# 그 기종에 보내도 되는 명령. 전원 · 온수 · 예약은 실기기로 확인한 뒤에 연다.
-BOILER_ROOM_PARAM_COMMANDS: Final = frozenset({BOILER_CMD_INSIDE[0], BOILER_CMD_GOOUT[0]})
+BOILER_ROOM_PARAM_MODELS: Final = frozenset({NRM35_MODEL})
 # 예약 프리셋을 여는 기종. NR-35D 만 — 실기기로 시험해 줄 사람이 있다 (#37).
 BOILER_RESERVATION_PRESET_MODELS: Final = frozenset({"002"})
 # 24시간예약 시간표 쓰기 (v0.32.0 실험, #37). 앱은 시간 칸을 누를 때마다 같은 명령에 새 24자리를

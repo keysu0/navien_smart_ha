@@ -1,0 +1,17 @@
+# entity를 NRM-35D의 방별 온도조절기 중 하나로 바꾸세요. 모든 방이 같은 처리 상태를 표시합니다.
+type: tile
+entity: climate.example_room_heating
+name: 난방 제어 상태
+icon: mdi:progress-clock
+color: teal
+state_content:
+  - control_status
+tap_action:
+  action: none
+icon_tap_action:
+  action: none
+hold_action:
+  action: none
+grid_options:
+  columns: full
+  rows: auto

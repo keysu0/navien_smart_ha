@@ -52,10 +52,11 @@
     "step": {
       "init": {
         "title": "Navien Smart options",
-        "description": "Choose whether Home Assistant can control the boiler (power, heating mode, temperature, hot water temperature). When disabled, only status is shown. NR-35D / NRM-35D / NRM-65D control is not yet verified on real devices, so it has its own switch — if anything looks wrong, turn it off and open a GitHub issue.",
+        "description": "NRM-35D extended control adds repeat schedules and verified, queued commands. It takes precedence over the basic experimental control. Changing a target temperature in extended mode selects indoor heating.",
         "data": {
           "boiler_control": "Enable boiler control (NR-6x / NR-40D)",
-          "boiler_control_experimental": "NR-35D / NRM-35D / NRM-65D control (experimental)"
+          "boiler_control_experimental": "NR-35D / NRM-35D / NRM-65D control (experimental)",
+          "nrm35_room_control": "NRM-35D extended room control and repeat schedules (experimental)"
         }
       }
     }

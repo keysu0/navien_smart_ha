@@ -60,7 +60,8 @@ from .const import (
 from .coordinator import NavienSmartCoordinator
 from .entity import BoilerEntity, NavienSmartEntity, async_track_boilers
 from .models import NavienDevice
-from .sensor import room_name
+from .nrm35 import MODES, extended_control, presets, room_count
+from .sensor import control_summary, room_name
 
 
 async def async_setup_entry(
@@ -86,7 +87,9 @@ async def async_setup_entry(
         entry,
         coordinator,
         lambda b: (
-            []
+            [Nrm35Thermostat(coordinator, b, n) for n in range(1, room_count(b) + 1)]
+            if extended_control(coordinator, b)
+            else []
             if not coordinator.boiler_controllable(b)
             # 각방은 방마다 온도조절기 (Hi v0.29.0 · NRM-35D v0.31.0). 보일러 전체 상태가 없다.
             else [
@@ -702,3 +705,56 @@ class BoilerRoomParamThermostat(BoilerRoomThermostat):
         if hvac_mode == HVACMode.HEAT and self.hvac_mode == HVACMode.HEAT:
             return  # 이미 켜져 있다
         raise HomeAssistantError("이 보일러의 방 전원은 아직 HA 에서 바꿀 수 없습니다.")
+
+
+class Nrm35Thermostat(BoilerRoomParamThermostat):
+    """Opt-in repeat schedules and queued controls, with the original unique ID."""
+
+    def __init__(self, coordinator: NavienSmartCoordinator, boiler: BoilerDevice, room: int) -> None:
+        super().__init__(coordinator, boiler, room)
+        self._attr_preset_modes = presets(boiler)
+        self._attr_supported_features |= ClimateEntityFeature.PRESET_MODE
+
+    @property
+    def available(self) -> bool:
+        b = self.boiler
+        return (super().available and b is not None and self.coordinator.mqtt_connected
+                and self.coordinator.nrm35.enabled(b) and self._room <= room_count(b))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        b = self.boiler
+        return {"control_status": control_summary(self.coordinator, b)} if b else {}
+
+    @property
+    def hvac_mode(self) -> HVACMode | None:
+        b = self.boiler
+        mode = b.room_mode(self._room) if b else None
+        if mode in (BOILER_MODE_OFF, BOILER_MODE_HOTWATER_ONLY):
+            return HVACMode.OFF
+        return HVACMode.HEAT if mode in MODES or mode == BOILER_MODE_DAY_CYCLE else None
+
+    @property
+    def hvac_action(self) -> HVACAction | None:
+        # The room's preset alone does not tell us whether the burner is running.
+        return HVACAction.OFF if self.hvac_mode == HVACMode.OFF else None
+
+    @property
+    def preset_mode(self) -> str | None:
+        b = self.boiler
+        mode = MODES.get(b.room_mode(self._room)) if b else None
+        return mode if mode in self._attr_preset_modes else None
+
+    async def _change(self, mode: str, temperature: float | None = None) -> None:
+        b = self.boiler
+        if b is None or mode not in self._attr_preset_modes:
+            raise HomeAssistantError("방 정보 또는 난방 모드를 확인하세요.")
+        await self.coordinator.nrm35.change(b, self._room, mode, temperature)
+
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        if kwargs.get(ATTR_HVAC_MODE) not in (None, HVACMode.HEAT) or kwargs.get("temperature") is None:
+            raise HomeAssistantError("실내난방 온도만 변경할 수 있습니다.")
+        await self._change("실내난방", kwargs["temperature"])
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        await self._change(preset_mode)

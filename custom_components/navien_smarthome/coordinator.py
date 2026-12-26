@@ -72,6 +72,7 @@ from .const import (
 )
 from .models import NavienDevice
 from .mqtt import NavienSmartMqtt
+from .nrm35 import RoomControl
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -161,6 +162,7 @@ class NavienSmartCoordinator(DataUpdateCoordinator[dict[str, NavienDevice]]):
         self._boiler_probed = False
         # 보일러 베타 (v0.22.0). 기기목록에 상태가 없어 MQTT 응답에서 채운다.
         self.boilers: dict[str, BoilerDevice] = {}
+        self.nrm35 = RoomControl(self)
         # 오래 조용해서 다시 물은 시각. 답이 없어도 폴링마다 묻지 않게 한다.
         self._boiler_asked_at: dict[str, float] = {}
         # 진단용 집계 — 개수와 보낸 명령(모드·값)뿐이다. 식별자는 없다.
@@ -732,6 +734,8 @@ class NavienSmartCoordinator(DataUpdateCoordinator[dict[str, NavienDevice]]):
         boiler = self.boilers.get(device_id)
         if boiler is None or not isinstance(body, dict):
             return
+        if boiler.model_code == "011":
+            self.nrm35.on_message(device_id, body)
         if str(body.get("topic") or "").endswith("controlfail"):
             self.boiler_stats["control_fail"] += 1
             # 별칭이 아니라 모델명을 남긴다 — 사용자가 로그를 이슈에 붙인다.
@@ -848,6 +852,7 @@ class NavienSmartCoordinator(DataUpdateCoordinator[dict[str, NavienDevice]]):
             raise HomeAssistantError(f"보일러에 명령을 보내지 못했습니다: {err}") from err
 
     async def async_stop_mqtt(self) -> None:
+        self.nrm35.close()
         if self._mqtt is not None:
             await self._mqtt.async_stop()
             self._mqtt = None

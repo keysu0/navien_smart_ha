@@ -26,6 +26,7 @@ from .const import (
     CONF_BOILER_CONTROL,
     CONF_BOILER_CONTROL_EXPERIMENTAL,
     CONF_HOME_SEQ,
+    CONF_NRM35_CONTROL,
     DOMAIN,
 )
 
@@ -153,7 +154,7 @@ class NavienSmartConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class NavienSmartOptionsFlow(OptionsFlow):
-    """보일러 제어 스위치 둘 — NR-6x(기본 켜짐), NR-35D · NR-40D(실험, 기본 꺼짐).
+    """보일러 제어 설정. NRM-35D 반복예약과 대기열은 별도로 켠다.
 
     바꾸면 통합이 다시 불러와진다 (`__init__` 의 리스너).
     """
@@ -175,6 +176,9 @@ class NavienSmartOptionsFlow(OptionsFlow):
                     vol.Optional(
                         CONF_BOILER_CONTROL_EXPERIMENTAL,
                         default=bool(options.get(CONF_BOILER_CONTROL_EXPERIMENTAL, False)),
+                    ): bool,
+                    vol.Optional(
+                        CONF_NRM35_CONTROL, default=options.get(CONF_NRM35_CONTROL) is True,
                     ): bool,
                 }
             ),
