@@ -115,13 +115,34 @@ def package(commit, destination):
     return hashlib.sha256(destination.read_bytes()).hexdigest()
 
 
+def fix_polling_fixture(tmp):
+    """Give the simulated last message a positive timestamp on freshly booted runners."""
+    path = Path(tmp, "tests/test_boiler_beta.py")
+    source = path.read_text(encoding="utf-8")
+    start = "now = coord_mod.time.monotonic()\nquiet.boilers[ID_20].last_message_at"
+    end = 'r.section("제어 — 설정과 기종")'
+    if start not in source:
+        return  # The upstream test no longer uses this fixture.
+    check(source.count(start) == source.count(end) == 1 and source.index(start) < source.index(end),
+          "Review changed boiler polling fixture")
+    # Change only the coordinator's clock for this test block in the disposable
+    # worktree. Leave every assertion, elapsed interval and production file intact.
+    source = source.replace(start, "_original_time = coord_mod.time\n"
+                            "coord_mod.time = SimpleNamespace(monotonic=lambda: 3600.0)\n" + start)
+    path.write_text(source.replace(end, "coord_mod.time = _original_time\n" + end), encoding="utf-8")
+    print("Using a deterministic clock for the boiler polling fixture")
+
+
 def tests(commit):
     with tempfile.TemporaryDirectory() as tmp:
         git("worktree", "add", "--quiet", "--detach", tmp, commit)
+        fix_polling_fixture(tmp)
         env = {"PATH": os.environ["PATH"], "HOME": tmp, "LANG": "C.UTF-8", "PYTHONUTF8":"1"}
         result = subprocess.run([sys.executable, "tests/run.py"], cwd=tmp, env=env,
                                 capture_output=True, text=True, timeout=300)
         print(result.stdout[-1700:], result.stderr[-1300:])
+        if result.returncode:
+            print("\n".join(line for line in result.stdout.splitlines() if "✗" in line)[:2400])
         match = re.search(r"합계: (\d+) 통과 / 0 실패", result.stdout)
         check(result.returncode == 0 and match and int(match[1]) >= 618 and
               all(name in result.stdout for name in ("test_nrm35_control.py", "test_nrm35_wire.py",
